@@ -5,7 +5,7 @@
 package handlers
 
 import (
-	"encoding/json"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"regexp"
@@ -22,10 +22,12 @@ import (
 
 	"github.com/authelia/authelia/v4/internal/authentication"
 	"github.com/authelia/authelia/v4/internal/configuration/schema"
+	"github.com/authelia/authelia/v4/internal/events"
 	"github.com/authelia/authelia/v4/internal/expression"
 	"github.com/authelia/authelia/v4/internal/middlewares"
 	"github.com/authelia/authelia/v4/internal/mocks"
 	"github.com/authelia/authelia/v4/internal/model"
+	"github.com/authelia/authelia/v4/internal/notification"
 	"github.com/authelia/authelia/v4/internal/regulation"
 	"github.com/authelia/authelia/v4/internal/session"
 )
@@ -54,6 +56,8 @@ func TestChangePasswordPOST(t *testing.T) {
 					mock.NotifierMock.EXPECT().
 						Send(mock.Ctx, gomock.Any(), "Password changed successfully", gomock.Any(), gomock.Any()).
 						Return(nil),
+					mock.EventsMock.EXPECT().
+						Emit(mock.Ctx, gomock.Cond(condUserPassword(events.TypeUserPasswordChanged, true))),
 				)
 			},
 			Expected:       "",
@@ -88,6 +92,8 @@ func TestChangePasswordPOST(t *testing.T) {
 					mock.NotifierMock.EXPECT().
 						Send(mock.Ctx, gomock.Any(), "Password changed successfully", gomock.Any(), gomock.Any()).
 						Return(nil),
+					mock.EventsMock.EXPECT().
+						Emit(mock.Ctx, gomock.Cond(condUserPassword(events.TypeUserPasswordChanged, true))),
 				)
 			},
 			Expected:       "",
@@ -114,6 +120,8 @@ func TestChangePasswordPOST(t *testing.T) {
 					mock.NotifierMock.EXPECT().
 						Send(mock.Ctx, gomock.Any(), "Password changed successfully", gomock.Any(), gomock.Any()).
 						Return(nil),
+					mock.EventsMock.EXPECT().
+						Emit(mock.Ctx, gomock.Cond(condUserPassword(events.TypeUserPasswordChanged, true))),
 				)
 			},
 			Expected:       "",
@@ -138,6 +146,8 @@ func TestChangePasswordPOST(t *testing.T) {
 					mock.NotifierMock.EXPECT().
 						Send(mock.Ctx, gomock.Any(), "Password changed successfully", gomock.Any(), gomock.Any()).
 						Return(nil),
+					mock.EventsMock.EXPECT().
+						Emit(mock.Ctx, gomock.Cond(condUserPassword(events.TypeUserPasswordChanged, true))),
 				)
 			},
 			Expected:       "",
@@ -165,6 +175,8 @@ func TestChangePasswordPOST(t *testing.T) {
 					mock.NotifierMock.EXPECT().
 						Send(mock.Ctx, gomock.Any(), "Password changed successfully", gomock.Any(), gomock.Any()).
 						Return(nil),
+					mock.EventsMock.EXPECT().
+						Emit(mock.Ctx, gomock.Cond(condUserPassword(events.TypeUserPasswordChanged, true))),
 				)
 			},
 			Expected:       "",
@@ -268,6 +280,10 @@ func TestChangePasswordPOST_ShouldSucceedWithValidCredentials(t *testing.T) {
 		Send(mock.Ctx, gomock.Any(), "Password changed successfully", gomock.Any(), gomock.Any()).
 		Return(nil)
 
+	mock.EventsMock.EXPECT().
+		Emit(mock.Ctx, gomock.Cond(condUserPassword(events.TypeUserPasswordChanged, true))).
+		Times(1)
+
 	mock.UserProviderMock.EXPECT().
 		ChangePassword(userSession.Username, oldPassword, newPassword).
 		Return(nil)
@@ -352,6 +368,9 @@ func TestChangePasswordPOST_ShouldDestroyTheOtherSessions(t *testing.T) {
 			mock.UserProviderMock.EXPECT().
 				GetDetails(testUsername).
 				Return(&authentication.UserDetails{}, nil)
+
+			mock.EventsMock.EXPECT().
+				Emit(mock.Ctx, gomock.Cond(condUserPassword(events.TypeUserPasswordChanged, false)))
 
 			expectChangePasswordAttempt(mock, true)
 
@@ -496,6 +515,10 @@ func TestChangePasswordPOST_ShouldLogoutTheOtherSessions(t *testing.T) {
 
 			expectChangePasswordAttempt(mock, true)
 
+			mock.EventsMock.EXPECT().
+				Emit(mock.Ctx, gomock.Cond(condUserPassword(events.TypeUserPasswordChanged, false))).
+				Times(1)
+
 			ChangePasswordPOST(nil)(mock.Ctx)
 
 			oidcBackChannelLogoutDeliveries.Wait()
@@ -570,6 +593,10 @@ func TestChangePasswordPOST_ShouldClearTheAttributeAndDestroyTheHeldSession(t *t
 
 	expectChangePasswordAttempt(mock, true)
 
+	mock.EventsMock.EXPECT().
+		Emit(mock.Ctx, gomock.Cond(condUserPassword(events.TypeUserPasswordChanged, true))).
+		Times(1)
+
 	ChangePasswordPOST(nil)(mock.Ctx)
 
 	assert.Equal(t, fasthttp.StatusOK, mock.Ctx.Response.StatusCode())
@@ -622,6 +649,10 @@ func TestChangePasswordPOST_ShouldEndTheHeldSessionWhenTheClearFails(t *testing.
 	)
 
 	expectChangePasswordAttempt(mock, true)
+
+	mock.EventsMock.EXPECT().
+		Emit(mock.Ctx, gomock.Cond(condUserPassword(events.TypeUserPasswordChanged, false))).
+		Times(1)
 
 	ChangePasswordPOST(nil)(mock.Ctx)
 
@@ -745,6 +776,7 @@ func TestChangePasswordPOSTPasswordLength(t *testing.T) {
 				gomock.InOrder(
 					mock.UserProviderMock.EXPECT().ChangePassword(testUsername, oldPassword, newPassword).Return(authentication.ErrIncorrectPassword),
 					mock.StorageMock.EXPECT().AppendAuthenticationLog(mock.Ctx, gomock.Eq(newChangePasswordAttempt(mock, false))).Return(nil),
+					expectChangePasswordAttemptEvent(mock, false),
 				)
 			},
 			Status:  fasthttp.StatusUnauthorized,
@@ -786,6 +818,7 @@ func TestChangePasswordPOSTPasswordLength(t *testing.T) {
 				gomock.InOrder(
 					mock.UserProviderMock.EXPECT().ChangePassword(testUsername, oldPassword, newPassword).Return(authentication.ErrIncorrectPassword),
 					mock.StorageMock.EXPECT().AppendAuthenticationLog(mock.Ctx, gomock.Eq(newChangePasswordAttempt(mock, false))).Return(nil),
+					expectChangePasswordAttemptEvent(mock, false),
 				)
 			},
 			Status:  fasthttp.StatusUnauthorized,
@@ -900,6 +933,7 @@ func TestChangePasswordPOSTRegulation(t *testing.T) {
 				gomock.InOrder(
 					mock.UserProviderMock.EXPECT().ChangePassword(testUsername, oldPassword, testPasswordNew).Return(authentication.ErrIncorrectPassword),
 					mock.StorageMock.EXPECT().AppendAuthenticationLog(mock.Ctx, gomock.Eq(newChangePasswordAttempt(mock, false))).Return(nil),
+					expectChangePasswordAttemptEvent(mock, false),
 				)
 			},
 			Status:     fasthttp.StatusUnauthorized,
@@ -937,6 +971,7 @@ func TestChangePasswordPOSTRegulation(t *testing.T) {
 						Type:       regulation.AuthType1FA,
 						RemoteIP:   model.NewNullIPFromString("0.0.0.0"),
 					})).Return(nil),
+					expectChangePasswordAttemptEvent(mock, false),
 				)
 			},
 			Status:     fasthttp.StatusUnauthorized,
@@ -960,6 +995,7 @@ func TestChangePasswordPOSTRegulation(t *testing.T) {
 						Type:       regulation.AuthType1FA,
 						RemoteIP:   model.NewNullIPFromString("0.0.0.0"),
 					})).Return(nil),
+					expectChangePasswordAttemptEvent(mock, false),
 				)
 			},
 			Status:     fasthttp.StatusUnauthorized,
@@ -991,6 +1027,7 @@ func TestChangePasswordPOSTRegulation(t *testing.T) {
 				gomock.InOrder(
 					mock.UserProviderMock.EXPECT().ChangePassword(testUsername, oldPassword, testPasswordNew).Return(nil),
 					mock.UserProviderMock.EXPECT().GetDetails(testUsername).Return(&authentication.UserDetails{Username: testUsername}, nil),
+					mock.EventsMock.EXPECT().Emit(mock.Ctx, gomock.Cond(condUserPassword(events.TypeUserPasswordChanged, false))),
 				)
 			},
 			Status:     fasthttp.StatusOK,
@@ -1012,6 +1049,7 @@ func TestChangePasswordPOSTRegulation(t *testing.T) {
 				gomock.InOrder(
 					mock.UserProviderMock.EXPECT().ChangePassword(testUsername, oldPassword, testPasswordNew).Return(authentication.ErrIncorrectPassword),
 					mock.StorageMock.EXPECT().AppendAuthenticationLog(mock.Ctx, gomock.Eq(newChangePasswordAttempt(mock, false))).Return(nil),
+					expectChangePasswordAttemptEvent(mock, false),
 				)
 			},
 			Status:     fasthttp.StatusUnauthorized,
@@ -1198,6 +1236,10 @@ func TestChangePasswordPOST_ShouldSucceedButLogErrorWhenUserHasNoEmail(t *testin
 
 	expectChangePasswordAttempt(mock, true)
 
+	mock.EventsMock.EXPECT().
+		Emit(mock.Ctx, gomock.Cond(condUserPassword(events.TypeUserPasswordChanged, false))).
+		Times(1)
+
 	ChangePasswordPOST(nil)(mock.Ctx)
 
 	mock.AssertLogEntryAdvanced(t, 1, logrus.DebugLevel, "User has changed their password", map[string]any{"username": testUsername})
@@ -1247,6 +1289,10 @@ func TestChangePasswordPOST_ShouldSucceedButLogErrorWhenNotificationFails(t *tes
 		Return(fmt.Errorf("notifier: smtp: failed to send message: connection refused"))
 
 	expectChangePasswordAttempt(mock, true)
+
+	mock.EventsMock.EXPECT().
+		Emit(mock.Ctx, gomock.Cond(condUserPassword(events.TypeUserPasswordChanged, false))).
+		Times(1)
 
 	ChangePasswordPOST(nil)(mock.Ctx)
 
@@ -1370,6 +1416,15 @@ func TestChangePasswordPOST_ShouldSucceedButLogErrorWhenUserDetailsAreUnavailabl
 
 	expectChangePasswordAttempt(mock, true)
 
+	mock.EventsMock.EXPECT().
+		Emit(mock.Ctx, gomock.Cond(func(event *events.Event) bool {
+			data, ok := event.Data.(*events.DataUserPassword)
+
+			return ok && event.Type == events.TypeUserPasswordChanged && data.Username == testUsername &&
+				data.Notification != nil && !data.Notification.Sent && data.Notification.Error == "user not found"
+		})).
+		Times(1)
+
 	ChangePasswordPOST(nil)(mock.Ctx)
 
 	assert.Equal(t, fasthttp.StatusOK, mock.Ctx.Response.StatusCode())
@@ -1426,7 +1481,24 @@ func expectChangePasswordAttempt(mock *mocks.MockAutheliaCtx, successful bool) {
 		mock.StorageMock.EXPECT().LoadBannedIP(gomock.Eq(mock.Ctx), gomock.Eq(model.NewIP(mock.Ctx.RemoteIP()))).Return(nil, nil),
 		mock.StorageMock.EXPECT().LoadBannedUser(gomock.Eq(mock.Ctx), gomock.Eq(testUsername)).Return(nil, nil),
 		mock.StorageMock.EXPECT().AppendAuthenticationLog(mock.Ctx, gomock.Eq(newChangePasswordAttempt(mock, successful))).Return(nil),
+		expectChangePasswordAttemptEvent(mock, successful),
 	)
+}
+
+func expectChangePasswordAttemptEvent(mock *mocks.MockAutheliaCtx, successful bool) *gomock.Call {
+	eventType := events.TypeSecurityAuthenticationFailed
+
+	if successful {
+		eventType = events.TypeSecurityAuthenticationSucceeded
+	}
+
+	return mock.EventsMock.EXPECT().
+		Emit(mock.Ctx, gomock.Cond(func(event *events.Event) bool {
+			data, ok := event.Data.(*events.DataAuthentication)
+
+			return ok && event.Type == eventType && data.Username == testUsername &&
+				data.Stage == events.StageFirstFactor && data.Method == events.MethodPassword
+		}))
 }
 
 func newChangePasswordAttempt(mock *mocks.MockAutheliaCtx, successful bool) model.AuthenticationAttempt {
@@ -1438,4 +1510,96 @@ func newChangePasswordAttempt(mock *mocks.MockAutheliaCtx, successful bool) mode
 		Type:       regulation.AuthType1FA,
 		RemoteIP:   model.NewNullIPFromString("0.0.0.0"),
 	}
+}
+
+func TestChangePasswordPOST_ShouldRecordASuppressedNotificationWhenTheNotifierIsDisabled(t *testing.T) {
+	mock := mocks.NewMockAutheliaCtx(t)
+
+	defer mock.Close()
+
+	mock.Ctx.Logger.Logger.SetLevel(logrus.DebugLevel)
+
+	mock.Ctx.Configuration.Notifier.Disable = true
+	mock.Ctx.Providers.Notifier = notification.NewDisabledNotifier()
+
+	userSession, err := mock.Ctx.GetSession()
+	assert.NoError(t, err)
+
+	userSession.Username = testUsername
+
+	assert.NoError(t, mock.Ctx.SaveSession(&userSession))
+
+	requestBody := changePasswordRequestBody{
+		OldPassword: testPasswordOld,
+		NewPassword: testPasswordNew,
+	}
+
+	bodyBytes, err := json.Marshal(requestBody)
+	assert.NoError(t, err)
+	mock.Ctx.Request.SetBody(bodyBytes)
+
+	mock.Ctx.Providers.PasswordPolicy = middlewares.NewPasswordPolicyProvider(schema.PasswordPolicy{})
+
+	mock.EventsMock.EXPECT().
+		Emit(mock.Ctx, gomock.Cond(condUserPasswordSuppressed(events.TypeUserPasswordChanged))).
+		Times(1)
+
+	expectChangePasswordAttempt(mock, true)
+
+	mock.UserProviderMock.EXPECT().
+		ChangePassword(userSession.Username, testPasswordOld, testPasswordNew).
+		Return(nil)
+
+	mock.UserProviderMock.EXPECT().
+		GetDetails(testUsername).
+		Return(&authentication.UserDetails{
+			Emails: []string{testEmail},
+		}, nil)
+
+	ChangePasswordPOST(nil)(mock.Ctx)
+
+	assert.Equal(t, fasthttp.StatusOK, mock.Ctx.Response.StatusCode())
+}
+
+func TestChangePasswordPOST_ShouldNotifyWhenTheSessionCannotBeSaved(t *testing.T) {
+	mock := mocks.NewMockAutheliaCtx(t)
+	defer mock.Close()
+
+	repository := setupTestFailingSessionRepository(t, mock)
+
+	userSession, err := mock.Ctx.GetSession()
+	assert.NoError(t, err)
+
+	userSession.Username = testUsername
+
+	assert.NoError(t, mock.Ctx.SaveSession(&userSession))
+
+	repository.errSave = []error{errTestSessionBackend}
+
+	bodyBytes, err := json.Marshal(changePasswordRequestBody{OldPassword: testPasswordOld, NewPassword: testPasswordNew})
+	assert.NoError(t, err)
+	mock.Ctx.Request.SetBody(bodyBytes)
+
+	mock.Ctx.Providers.PasswordPolicy = middlewares.NewPasswordPolicyProvider(schema.PasswordPolicy{})
+
+	expectChangePasswordAttempt(mock, true)
+
+	gomock.InOrder(
+		mock.UserProviderMock.EXPECT().
+			ChangePassword(testUsername, testPasswordOld, testPasswordNew).
+			Return(nil),
+		mock.UserProviderMock.EXPECT().
+			GetDetails(testUsername).
+			Return(&authentication.UserDetails{Username: testUsername, DisplayName: testDisplayName, Emails: []string{testEmail}}, nil),
+		mock.NotifierMock.EXPECT().
+			Send(mock.Ctx, gomock.Any(), "Password changed successfully", gomock.Any(), gomock.Any()).
+			Return(nil),
+		mock.EventsMock.EXPECT().
+			Emit(mock.Ctx, gomock.Cond(condUserPassword(events.TypeUserPasswordChanged, true))),
+	)
+
+	ChangePasswordPOST(nil)(mock.Ctx)
+
+	assert.Equal(t, fasthttp.StatusOK, mock.Ctx.Response.StatusCode())
+	assert.JSONEq(t, `{"status":"KO","code":"operation_failed","message":"Operation failed."}`, string(mock.Ctx.Response.Body()))
 }
